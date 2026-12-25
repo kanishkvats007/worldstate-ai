@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101511"><title>WORLDSTATE — AI Life Simulator</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f0c;--panel:#141b15;--line:#29352b;--muted:#9ba89a;--gold:#d8b454;--green:#8cae83}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf1e9;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{padding:24px 18px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#0b0f0cee;backdrop-filter:blur(12px);z-index:2}
+h1{font-size:22px;letter-spacing:.12em;margin:0}header small{color:var(--muted)}
+main{max-width:850px;margin:auto;padding:16px;display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.stat{padding:10px;background:#0e140f;border-radius:10px}.stat span{display:block;color:var(--muted);font-size:12px}.stat b{font-size:18px}
+h2{font-size:17px;margin:0 0 12px}p{margin:8px 0;color:#d8ded5}.muted{color:var(--muted)}
+textarea{width:100%;min-height:112px;resize:vertical;background:#0b100c;border:1px solid #354235;border-radius:12px;color:white;padding:13px;font:inherit}
+button{background:var(--gold);color:#16150e;border:0;border-radius:11px;padding:12px 17px;font-weight:700;font-size:15px;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}.secondary{background:#253127;color:#e5eee1;border:1px solid #3b4b3d}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:10px}.result{white-space:pre-wrap}.tag{display:inline-block;padding:3px 8px;border:1px solid var(--line);border-radius:30px;color:var(--green);font-size:12px}
+ul{padding-left:20px;margin:8px 0}li{margin:5px 0}.history{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:10px 20px 28px}
+@media(min-width:650px){.stats{grid-template-columns:repeat(4,1fr)}}
+</style></head>
+<body>
+<header><h1>WORLDSTATE</h1><small>UNLIMITED LIFE SIMULATOR · AI EDITION</small></header>
+<main>
+<section class="card"><h2>PLAYER STATUS</h2><div class="stats" id="stats"></div><p class="muted" id="statusline"></p></section>
+<section class="card"><h2>WHAT DO YOU DO?</h2><p class="muted">Describe an action. The AI referee will assess it against your money, time, skills and circumstances.</p>
+<textarea id="action" placeholder="Example: I walk into a local hotel and ask the manager about entry-level work."></textarea>
+<div class="actions"><button id="resolve">Resolve action</button><button class="secondary" id="reset">Reset game</button></div><p class="muted" id="notice"></p></section>
+<section class="card" id="outcome" hidden><h2>WORLD RESPONSE</h2><span class="tag" id="tag"></span><div class="result" id="narrative"></div><div id="notes"></div><div id="options"></div></section>
+<section class="card"><h2>RECENT HISTORY</h2><div id="history" class="muted">Your story starts here.</div></section>
+</main><footer>WORLDSTATE is a fictional simulation. AI outcomes are generated and are not real-world actions or guarantees.</footer>
+<script>
+const KEY="worldstate_ai_save_v1";
+const initial=()=>({date:"25 December 2026",age:25,location:"Cambridge, UK",cashGBP:0,occupation:"Unemployed",health:70,skills:{Intelligence:70,"Business knowledge":65,Negotiation:45,Leadership:40,Networking:30,Discipline:55},history:[]});
+let state=load();
+function load(){try{return JSON.parse(localStorage.getItem(KEY))||initial()}catch{return initial()}}
+function save(){localStorage.setItem(KEY,JSON.stringify(state));render()}
+function money(n){return "£"+Number(n).toFixed(2)}
+function render(){
+ const entries=[["Cash",money(state.cashGBP)],["Age",state.age],["Location",state.location],["Occupation",state.occupation],["Health",state.health+"/100"],...Object.entries(state.skills).slice(0,3)];
+ document.getElementById("stats").innerHTML=entries.map(([k,v])=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
+ document.getElementById("statusline").textContent="Date: "+state.date+" · Legal status: Clean";
+ document.getElementById("history").innerHTML=state.history.length?state.history.slice(-8).reverse().map(h=>`<div class="history"><b>${h.action}</b><p>${h.outcome}</p></div>`).join(""):"Your story starts here.";
+}
+function advance(hours){let d=new Date(state.date+" 12:00:00 UTC");d.setUTCHours(d.getUTCHours()+hours);state.date=d.toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"});}
+document.getElementById("resolve").onclick=async()=>{
+ const action=document.getElementById("action").value.trim();if(!action)return;
+ const btn=document.getElementById("resolve"),notice=document.getElementById("notice");btn.disabled=true;notice.textContent="The world is considering your action…";
+ try{
+  const r=await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,state})});
+  const data=await r.json();if(!r.ok)throw new Error(data.error||"Request failed");
+  state.cashGBP=Math.max(0,state.cashGBP+Number(data.cashChange||0));state.health=Math.max(0,Math.min(100,state.health+Number(data.healthChange||0)));
+  for(const [skill,change] of Object.entries(data.skillChanges||{})){if(skill in state.skills)state.skills[skill]=Math.max(0,Math.min(100,state.skills[skill]+Number(change||0)))}
+  if(data.occupation)state.occupation=data.occupation;advance(Number(data.timeHours||0));
+  state.history.push({action,outcome:data.narrative,date:state.date});save();
+  document.getElementById("outcome").hidden=false;document.getElementById("tag").textContent=data.outcome||"resolved";
+  document.getElementById("narrative").textContent=data.narrative||"No narrative returned.";
+  document.getElementById("notes").innerHTML=data.notes?.length?"<ul>"+data.notes.map(x=>"<li>"+escapeHtml(x)+"</li>").join("")+"</ul>":"";
+  document.getElementById("options").innerHTML=data.nextOptions?.length?"<p><b>Possible next steps</b></p><ul>"+data.nextOptions.map(x=>"<li>"+escapeHtml(x)+"</li>").join("")+"</ul>":"";
+  document.getElementById("action").value="";notice.textContent="Action resolved. Your local save has been updated.";
+ }catch(e){notice.textContent=e.message; if(e.message.includes("OPENAI_API_KEY"))notice.textContent="The backend is online, but its OpenAI API key has not been configured in Render yet."}
+ finally{btn.disabled=false}
+};
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+document.getElementById("reset").onclick=()=>{if(confirm("Reset your WORLDSTATE save on this browser?")){state=initial();save();document.getElementById("outcome").hidden=true;document.getElementById("notice").textContent="New life started."}};
+render();
+</script></body></html>
